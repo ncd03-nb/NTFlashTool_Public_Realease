@@ -121,7 +121,15 @@ jobs:
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
-          if [ "${{ matrix.os }}" = "macos-latest" ] && [ -z "${APPLE_CERTIFICATE}" ]; then
+          if [ -z "${APPLE_CERTIFICATE}" ] || [ -z "${APPLE_CERTIFICATE_PASSWORD}" ]; then
+            unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
+          else
+            [ -z "${APPLE_SIGNING_IDENTITY}" ] && unset APPLE_SIGNING_IDENTITY
+            [ -z "${APPLE_ID}" ] && unset APPLE_ID
+            [ -z "${APPLE_PASSWORD}" ] && unset APPLE_PASSWORD
+            [ -z "${APPLE_TEAM_ID}" ] && unset APPLE_TEAM_ID
+          fi
+          if [ "${{ matrix.os }}" = "macos-latest" ] && [ -z "${APPLE_CERTIFICATE:-}" ]; then
             cargo tauri build --target ${{ matrix.target }} --bundles app
             APP_PATH="target/${{ matrix.target }}/release/bundle/macos/NTFlashTool.app"
             xattr -cr "${APP_PATH}"
