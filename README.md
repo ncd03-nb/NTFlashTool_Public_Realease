@@ -1,23 +1,34 @@
-# NTFlashTool — Official Releases
+# NTFlashTool
 
-Kho phân phối bản build chính thức của **NTFlashTool** (công cụ flash ROM & điều khiển ADB/Fastboot đa nền tảng cho ColorOS / RealmeUI / HyperOS, giao diện COUI 16/17).
-
-> Mã nguồn được lưu riêng tại repository private; repository public này chỉ dùng để build qua GitHub Actions và phát hành file cài đặt chính thức.
+Công cụ flash ROM, giải nén Firmware OTA/Payload và điều khiển ADB / Fastboot đa nền tảng (ColorOS / RealmeUI / OxygenOS / HyperOS), giao diện COUI 16/17.
 
 ## Tải về / Downloads
 
-Vào mục **[Releases](../../releases)** để tải bản phù hợp với thiết bị của bạn:
+Tải bản cài đặt mới nhất tại **[Releases](../../releases)** ([**Bản phát hành mới nhất**](../../releases/latest)).
 
-| Nền tảng / Platform | Định dạng / Format |
-|---|---|
-| **Windows (x64)** | `-setup.exe`, `.msi`, `NTFlashTool-windows-x64-portable.exe` |
-| **Linux (x64)** | `.AppImage`, `.deb`, `.rpm`, `NTFlashTool-linux-x64-portable.tar.gz` |
-| **macOS (Apple Silicon / Intel)** | `.dmg`, `.app.zip` |
-| **Android (ARM64 — Non-Root USB-OTG & Root `su`)** | `NTFlashTool-android-arm64.apk` |
-| **Checksum** | `SHA256SUMS.txt` |
+| Nền tảng / OS | Yêu cầu thiết bị & phiên bản hỗ trợ | File tải về |
+|---|---|---|
+| **Windows (x64 — 64-bit)** | **Windows 10 / Windows 11 (64-bit `x86_64`)** — WebView2 sẵn có trên hệ thống; tích hợp sẵn bộ driver offline có chữ ký số (**Fastboot/ADB WinUSB**, **Google USB**, **MediaTek VCOM/MTK**, **Qualcomm EDL 9008**) | `*-setup.exe`, `.msi`, `NTFlashTool-windows-x64-portable.exe` |
+| **macOS Apple Silicon (`M1 / M2 / M3 / M4`)** | **macOS 11 Big Sur trở lên (ARM64 `aarch64`)** — nhận diện trực tiếp ADB/Fastboot qua **USBDriverKit** tích hợp sẵn (không cần cài driver ngoài) | `NTFlashTool_*_aarch64.dmg`, `NTFlashTool-macos-arm64.app.zip` |
+| **macOS Intel (`x86_64`)** | **macOS 10.15 / 11 trở lên (`x86_64`)** — dùng **USBDriverKit** tích hợp sẵn | `NTFlashTool_*_x64.dmg`, `NTFlashTool-macos-x64.app.zip` |
+| **Linux (x64 — 64-bit)** | **Ubuntu 22.04+**, **Debian**, **Fedora**, **Arch** (`x86_64`; bản `.AppImage` / `.deb` / `.rpm` cần WebKit2GTK 4.1) — có nút cài nhanh `51-android.rules` | `.AppImage`, `.deb`, `.rpm`, `NTFlashTool-linux-x64-portable.tar.gz` |
+| **Android (ARM64 — `arm64-v8a`)** | **Android 7.0 (API 24) trở lên**, CPU **64-bit ARM64 (`arm64-v8a`)** *(không hỗ trợ máy 32-bit `armeabi-v7a`)*. Cần hỗ trợ **USB-OTG** để flash/điều khiển máy khác qua cáp C-to-C / OTG (hỗ trợ cả **Non-Root USB-OTG** và **Root `su`** qua Magisk / KernelSU / APatch; tính năng giải nén OTA/payload chạy trực tiếp trên máy không cần OTG) | `NTFlashTool-android-arm64.apk` |
+| **Checksum** | Kiểm tra toàn vẹn file tải về bằng SHA-256 | `SHA256SUMS.txt` |
 
-## Thiết lập Workflow Release (Dành cho maintainer)
+### Thiết bị Android đích được hỗ trợ flash / thao tác
 
-1. Tạo Fine-grained Personal Access Token chỉ có quyền **Read-only `Contents`** cho repo private `ncd03-nb/NTFlashTool`.
-2. Thêm token đó vào repo này tại **Settings → Secrets and variables → Actions** với tên **`PRIVATE_REPO_TOKEN`**.
-3. Chạy workflow **Release NTFlashTool** ở tab **Actions** (hoặc push tag `v*`).
+- **OPPO / OnePlus / Realme (ColorOS / OxygenOS / RealmeUI)**: Hỗ trợ ROM gói `.install` (`SystemFastbootd`), ROM OTA `.zip` / Recovery / `payload.bin`, tự chuyển Bootloader ↔ Fastbootd, flash `modem.img` 2 slot / `vbmeta` / phân vùng động.
+- **Xiaomi / Redmi / POCO (HyperOS / MIUI)**: Hỗ trợ ROM gói `.install` (`SuperBootloader`), `payload.bin` / OTA `.zip`, tự flash cả 2 slot A/B ở chế độ Bootloader.
+- **Mọi thiết bị Android có ADB / Fastboot / Fastbootd / Recovery**: Hỗ trợ flash/dump phân vùng `.img` (trích xuất phân vùng từ Recovery hoặc Root), xóa `efisp` (`Erase efisp`), Terminal ADB/Fastboot tương tác, và xem Logcat.
+
+### Lưu ý khi mở trên macOS
+
+Các bản build phát hành chưa notarized với Apple Developer ID có thể bị macOS Gatekeeper gắn cờ `com.apple.quarantine` (đặc biệt khi tải qua Telegram hoặc trình duyệt) và báo **`"NTFlashTool" bị hỏng và không thể mở được`** (*"is damaged and can't be opened"*).
+
+Sau khi kéo `NTFlashTool.app` vào `/Applications`, mở **Terminal** và chạy:
+
+```bash
+xattr -cr /Applications/NTFlashTool.app
+```
+
+*(Nếu dùng bản cũ trước `v1.0.1`, chạy thêm `codesign --force --deep --sign - /Applications/NTFlashTool.app` trước khi mở.)*

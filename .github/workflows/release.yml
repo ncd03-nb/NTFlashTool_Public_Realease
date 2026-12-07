@@ -9,12 +9,12 @@ on:
       ref:
         description: 'Branch or tag in private repo ncd03-nb/NTFlashTool to build'
         required: true
-        default: 'v1.0.0'
+        default: 'v1.0.1'
         type: string
       release_tag:
         description: 'Release tag to publish on this public repo'
         required: true
-        default: 'v1.0.0'
+        default: 'v1.0.1'
         type: string
 
 jobs:
@@ -105,11 +105,27 @@ jobs:
           fi
 
       - name: Build Tauri bundle
+        shell: bash
         env:
           APPIMAGE_EXTRACT_AND_RUN: 1
           NO_STRIP: true
           CI: true
-        run: cargo tauri build --target ${{ matrix.target }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          if [ "${{ matrix.os }}" = "macos-latest" ] && [ -z "${APPLE_CERTIFICATE}" ]; then
+            cargo tauri build --target ${{ matrix.target }} --bundles app
+            APP_PATH="target/${{ matrix.target }}/release/bundle/macos/NTFlashTool.app"
+            xattr -cr "${APP_PATH}"
+            codesign --force --deep --sign - "${APP_PATH}"
+            codesign --verify --deep --strict --verbose=2 "${APP_PATH}"
+          else
+            cargo tauri build --target ${{ matrix.target }}
+          fi
 
       - name: Collect release assets
         shell: bash
@@ -129,8 +145,35 @@ jobs:
             tar -czf "release-assets/NTFlashTool-linux-x64-portable.tar.gz" -C "${TARGET_DIR}" nt-flash-tool
           else
             cp "${BUNDLE_DIR}"/dmg/*.dmg release-assets/ 2>/dev/null || true
-            if [ -d "${BUNDLE_DIR}/macos/NTFlashTool.app" ]; then
-              ditto -c -k --keepParent "${BUNDLE_DIR}/macos/NTFlashTool.app" "release-assets/NTFlashTool-${{ matrix.name }}.app.zip"
+            APP_PATH="${BUNDLE_DIR}/macos/NTFlashTool.app"
+            if [ -d "${APP_PATH}" ]; then
+              if ! ls release-assets/*.dmg >/dev/null 2>&1; then
+                APP_VERSION=$(python3 -c "import json; print(json.load(open('tauri.conf.json'))['version'])")
+                if [ "${{ matrix.name }}" = "macos-arm64" ]; then
+                  DMG_ARCH="aarch64"
+                else
+                  DMG_ARCH="x64"
+                fi
+                rm -rf dmg-stage && mkdir -p dmg-stage
+                ditto "${APP_PATH}" "dmg-stage/NTFlashTool.app"
+                ln -s /Applications "dmg-stage/Applications"
+                printf '%s\n' \
+                  'NTFlashTool cho macOS (Apple Silicon / Intel)' \
+                  '' \
+                  '1. Keo NTFlashTool.app vao thu muc Applications.' \
+                  '2. Neu macOS bao "NTFlashTool" bi hong va khong the mo duoc / is damaged and can'\''t be opened' \
+                  '   (do Gatekeeper gan co com.apple.quarantine khi tai qua trinh duyet hoac Telegram),' \
+                  '   mo Terminal va chay:' \
+                  '   xattr -cr /Applications/NTFlashTool.app' \
+                  '' \
+                  'English:' \
+                  '1. Drag NTFlashTool.app into Applications.' \
+                  '2. If macOS says "NTFlashTool" is damaged and can'\''t be opened, open Terminal and run:' \
+                  '   xattr -cr /Applications/NTFlashTool.app' \
+                  > "dmg-stage/HUONG_DAN_MO_MACOS.txt"
+                hdiutil create -volname "NTFlashTool" -srcfolder dmg-stage -ov -format UDZO "release-assets/NTFlashTool_${APP_VERSION}_${DMG_ARCH}.dmg"
+              fi
+              ditto -c -k --keepParent "${APP_PATH}" "release-assets/NTFlashTool-${{ matrix.name }}.app.zip"
             fi
           fi
           ls -lh release-assets/
@@ -288,4 +331,10 @@ jobs:
           prerelease: false
           make_latest: true
           generate_release_notes: true
+          body: |
+            ### macOS (Apple Silicon M1/M2/M3/M4)
+            Bản macOS được ad-hoc sign sẵn (`codesign --force --deep --sign -`), chưa notarized với Apple Developer ID. Khi tải qua Telegram hoặc trình duyệt, macOS có thể gắn cờ quarantine và báo `"NTFlashTool" bị hỏng và không thể mở được`. Kéo `NTFlashTool.app` vào `/Applications` rồi chạy lệnh sau trong Terminal để mở app:
+            ```bash
+            xattr -cr /Applications/NTFlashTool.app
+            ```
           files: release-assets/*
