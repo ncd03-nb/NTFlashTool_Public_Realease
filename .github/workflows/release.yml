@@ -1,0 +1,291 @@
+name: Release NTFlashTool
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'Branch or tag in private repo ncd03-nb/NTFlashTool to build'
+        required: true
+        default: 'v1.0.0'
+        type: string
+      release_tag:
+        description: 'Release tag to publish on this public repo'
+        required: true
+        default: 'v1.0.0'
+        type: string
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+          - name: linux
+            os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+          - name: macos-x64
+            os: macos-latest
+            target: x86_64-apple-darwin
+          - name: macos-arm64
+            os: macos-latest
+            target: aarch64-apple-darwin
+
+    runs-on: ${{ matrix.os }}
+
+    steps:
+      - name: Verify PRIVATE_REPO_TOKEN secret
+        shell: bash
+        env:
+          PRIVATE_REPO_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: |
+          if [ -z "${PRIVATE_REPO_TOKEN}" ]; then
+            echo "::error::Missing secret PRIVATE_REPO_TOKEN. Add a read-only Contents PAT for ncd03-nb/NTFlashTool in Settings -> Secrets -> Actions."
+            exit 1
+          fi
+
+      - name: Checkout private repository
+        uses: actions/checkout@v4
+        with:
+          repository: ncd03-nb/NTFlashTool
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.ref || github.ref_name }}
+          persist-credentials: false
+
+      - name: Install Linux system dependencies (WebKit2GTK / AppIndicator)
+        if: matrix.os == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            build-essential \
+            curl \
+            wget \
+            file \
+            libxdo-dev \
+            libssl-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            patchelf
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache Cargo dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/.crates.toml
+            ~/.cargo/.crates2.json
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/
+          key: ${{ matrix.name }}-cargo-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml') }}
+
+      - name: Run Rust tests
+        if: matrix.name != 'macos-x64'
+        run: cargo test --quiet
+
+      - name: Install Tauri CLI
+        shell: bash
+        run: |
+          if cargo tauri --version >/dev/null 2>&1; then
+            echo "Using cached Tauri CLI: $(cargo tauri --version)"
+          else
+            cargo install tauri-cli --version "^2" --locked --force
+          fi
+
+      - name: Build Tauri bundle
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: 1
+          NO_STRIP: true
+          CI: true
+        run: cargo tauri build --target ${{ matrix.target }}
+
+      - name: Collect release assets
+        shell: bash
+        run: |
+          mkdir -p release-assets
+          TARGET_DIR="target/${{ matrix.target }}/release"
+          BUNDLE_DIR="${TARGET_DIR}/bundle"
+
+          if [ "${{ matrix.name }}" = "windows" ]; then
+            cp "${BUNDLE_DIR}"/nsis/*.exe release-assets/ 2>/dev/null || true
+            cp "${BUNDLE_DIR}"/msi/*.msi release-assets/ 2>/dev/null || true
+            cp "${TARGET_DIR}/nt-flash-tool.exe" "release-assets/NTFlashTool-windows-x64-portable.exe"
+          elif [ "${{ matrix.name }}" = "linux" ]; then
+            cp "${BUNDLE_DIR}"/deb/*.deb release-assets/ 2>/dev/null || true
+            cp "${BUNDLE_DIR}"/rpm/*.rpm release-assets/ 2>/dev/null || true
+            cp "${BUNDLE_DIR}"/appimage/*.AppImage release-assets/ 2>/dev/null || true
+            tar -czf "release-assets/NTFlashTool-linux-x64-portable.tar.gz" -C "${TARGET_DIR}" nt-flash-tool
+          else
+            cp "${BUNDLE_DIR}"/dmg/*.dmg release-assets/ 2>/dev/null || true
+            if [ -d "${BUNDLE_DIR}/macos/NTFlashTool.app" ]; then
+              ditto -c -k --keepParent "${BUNDLE_DIR}/macos/NTFlashTool.app" "release-assets/NTFlashTool-${{ matrix.name }}.app.zip"
+            fi
+          fi
+          ls -lh release-assets/
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: NTFlashTool-${{ matrix.name }}
+          path: release-assets/*
+          if-no-files-found: error
+
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify PRIVATE_REPO_TOKEN secret
+        shell: bash
+        env:
+          PRIVATE_REPO_TOKEN: ${{ secrets.PRIVATE_REPO_TOKEN }}
+        run: |
+          if [ -z "${PRIVATE_REPO_TOKEN}" ]; then
+            echo "::error::Missing secret PRIVATE_REPO_TOKEN. Add a read-only Contents PAT for ncd03-nb/NTFlashTool in Settings -> Secrets -> Actions."
+            exit 1
+          fi
+
+      - name: Checkout private repository
+        uses: actions/checkout@v4
+        with:
+          repository: ncd03-nb/NTFlashTool
+          token: ${{ secrets.PRIVATE_REPO_TOKEN }}
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.ref || github.ref_name }}
+          persist-credentials: false
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Setup Android SDK, NDK & Build Tools
+        shell: bash
+        run: |
+          ANDROID_SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SDKMANAGER="${ANDROID_SDK}/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "${SDKMANAGER}" ]; then
+            SDKMANAGER=$(find "${ANDROID_SDK}/cmdline-tools" -maxdepth 3 -name sdkmanager -type f | head -n 1)
+          fi
+          test -x "${SDKMANAGER}"
+          echo "ANDROID_HOME=${ANDROID_SDK}" >> "${GITHUB_ENV}"
+          echo "ANDROID_SDK_ROOT=${ANDROID_SDK}" >> "${GITHUB_ENV}"
+          echo "NDK_HOME=${ANDROID_SDK}/ndk/30.0.16248370" >> "${GITHUB_ENV}"
+          echo "$(dirname "${SDKMANAGER}")" >> "${GITHUB_PATH}"
+          echo "${ANDROID_SDK}/platform-tools" >> "${GITHUB_PATH}"
+          { yes || true; } | "${SDKMANAGER}" --sdk_root="${ANDROID_SDK}" --licenses >/dev/null || true
+          "${SDKMANAGER}" --sdk_root="${ANDROID_SDK}" \
+            "platform-tools" \
+            "platforms;android-37.0" \
+            "build-tools;36.0.0" \
+            "build-tools;37.0.0" \
+            "ndk;30.0.16248370"
+
+      - name: Setup Rust toolchain (Android ARM64)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Cache Cargo & Gradle dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/.crates.toml
+            ~/.cargo/.crates2.json
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            ~/.gradle/caches/
+            ~/.gradle/wrapper/
+            target/
+          key: android-cargo-gradle-${{ hashFiles('**/Cargo.lock', '**/Cargo.toml', 'gen/android/**/*.kts') }}
+
+      - name: Install Tauri CLI
+        shell: bash
+        run: |
+          if cargo tauri --version >/dev/null 2>&1; then
+            echo "Using cached Tauri CLI: $(cargo tauri --version)"
+          else
+            cargo install tauri-cli --version "^2" --locked --force
+          fi
+
+      - name: Build Android Root Helper (libnt_root_cli.so)
+        run: |
+          NDK_BIN="${NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="${NDK_BIN}/aarch64-linux-android24-clang"
+          export CC_aarch64_linux_android="${NDK_BIN}/aarch64-linux-android24-clang"
+          export CXX_aarch64_linux_android="${NDK_BIN}/aarch64-linux-android24-clang++"
+          export AR_aarch64_linux_android="${NDK_BIN}/llvm-ar"
+          cargo build --target aarch64-linux-android --bin nt_root_cli --release
+          mkdir -p gen/android/app/src/main/jniLibs/arm64-v8a
+          cp target/aarch64-linux-android/release/nt_root_cli gen/android/app/src/main/jniLibs/arm64-v8a/libnt_root_cli.so
+          chmod 755 gen/android/app/src/main/jniLibs/arm64-v8a/libnt_root_cli.so
+
+      - name: Build Android APK (aarch64)
+        env:
+          CI: true
+        run: |
+          chmod +x gen/android/gradlew
+          cargo tauri android build --apk --target aarch64
+
+      - name: Collect Android APK
+        shell: bash
+        run: |
+          mkdir -p release-assets
+          APK_PATH=$(find gen/android/app/build/outputs/apk -type f -name "*release*.apk" | head -n 1)
+          if [ -z "${APK_PATH}" ]; then
+            APK_PATH=$(find gen/android/app/build/outputs/apk -type f -name "*.apk" | head -n 1)
+          fi
+          test -n "${APK_PATH}"
+          cp "${APK_PATH}" release-assets/NTFlashTool-android-arm64.apk
+          ls -lh release-assets/
+
+      - name: Upload Android build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: NTFlashTool-android
+          path: release-assets/*
+          if-no-files-found: error
+
+  release:
+    needs: [build, build-android]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download all platform release assets
+        uses: actions/download-artifact@v4
+        with:
+          pattern: NTFlashTool-*
+          merge-multiple: true
+          path: release-assets
+
+      - name: Generate SHA256SUMS
+        run: |
+          ls -lh release-assets
+          test "$(ls -A release-assets | wc -l)" -gt 0
+          cd release-assets
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}
+          name: NTFlashTool ${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}
+          draft: false
+          prerelease: false
+          make_latest: true
+          generate_release_notes: true
+          files: release-assets/*
